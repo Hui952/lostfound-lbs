@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>校园失物招领 LBS 平台 - 系统架构图</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: #f5f6f8; color: #222; padding: 20px; }
+  h1 { text-align: center; font-size: 22px; margin-bottom: 4px; }
+  .sub { text-align: center; color: #666; font-size: 13px; margin-bottom: 20px; }
+  .layer { background: #fff; border: 1px solid #d9dee5; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+  .layer-title { font-weight: 700; font-size: 14px; margin-bottom: 10px; padding-left: 8px; border-left: 4px solid #1f6feb; }
+  .flex { display: flex; flex-wrap: wrap; gap: 10px; }
+  .node { border: 1px solid #c9d4e0; border-radius: 8px; padding: 8px 12px; font-size: 12.5px; background: #f8fafc; flex: 0 1 auto; min-width: 110px; }
+  .node b { display: block; font-size: 13px; color: #0b4fa3; }
+  .node .en { color: #888; font-size: 11px; font-family: Consolas, monospace; }
+  .arrow-down { text-align: center; color: #1f6feb; font-size: 18px; margin: -4px 0; font-weight: 700; }
+  .flow-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+  .flow-box { flex: 1 1 240px; border: 1px solid #d9dee5; border-radius: 10px; padding: 12px; background: #fff; }
+  .flow-box h3 { font-size: 14px; margin-bottom: 8px; color: #0b4fa3; }
+  .flow-box ol, .flow-box ul { padding-left: 18px; font-size: 12.5px; line-height: 1.9; }
+  .flow-box code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 11.5px; font-family: Consolas, monospace; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; margin-right: 4px; }
+  .b-gray { background: #e5e9ef; color: #555; }
+  .b-blue { background: #dce9fb; color: #0b4fa3; }
+  .b-green { background: #ddf3e3; color: #1a7f37; }
+  .b-red { background: #fbe0e0; color: #b42318; }
+  .b-amber { background: #fdf0d4; color: #946200; }
+  .b-purple { background: #e8e0f7; color: #5b3ab8; }
+  table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  th, td { border: 1px solid #d9dee5; padding: 5px 8px; text-align: left; }
+  th { background: #f0f3f7; }
+  .note { font-size: 12px; color: #777; margin-top: 8px; }
+  svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+</style>
+</head>
+<body>
+
+<h1>校园失物招领 LBS 平台 · 系统架构</h1>
+<div class="sub">JavaWeb（Servlet + JDBC + MySQL + JSP + Bootstrap）· 本地 IDEA + Tomcat 8 + MySQL 8 · 无 SpringBoot / 无云</div>
+
+<!-- ============ 1. 三层架构 ============ -->
+<div class="layer">
+  <div class="layer-title">① 三层架构与模块清单</div>
+  <div class="flex">
+    <div class="node" style="background:#eaf2ff;border-color:#b9d0f5;"><b>浏览器端（View）</b>
+      页面：登录 / 注册 / 信息大厅 / 发布 / 详情 / 个人中心 / 消息 / 公告 / 修改密码
+      <span class="en">JSP + Bootstrap 5.3.3（本地静态资源）+ 原生 JS</span>
+      <div class="note">前端 Geolocation 取经纬度（30.5728, 104.0668 等）→ 随发布/列表请求提交</div>
+    </div>
+    <div class="node" style="background:#eef9ee;border-color:#bcdcbc;"><b>控制器层（Controller）</b>
+      用户端：UserServlet · PostServlet · ClaimServlet · CommentServlet · NoticeServlet · PicServlet
+      <span class="en">/user/*  /post/*  /claim/*  /comment/*  /notice/*  /pic/*</span>
+      <div>管理端：AdminStats · AdminPost · AdminUser · AdminCategory · AdminNotice</div>
+      <span class="en">/admin/*</span>
+    </div>
+    <div class="node" style="background:#fdf6e6;border-color:#e3d3a4;"><b>数据访问层（DAO）</b>
+      UserDao · PostDao（含球面距离 SQL）· ClaimDao（多表事务）· FavoriteDao · CommentDao · NoticeDao · MessageDao · CategoryDao
+      <span class="en">JDBC + 连接池式 DBUtil（每次请求获取连接）</span>
+    </div>
+    <div class="node" style="background:#fbeef0;border-color:#e2b6bc;"><b>数据库（MySQL 8）</b>
+      9 张表：t_user · t_post · t_category · t_claim · t_favorite · t_comment · t_notice · t_message · t_chat
+      <span class="en">库 lostfound · utf8mb4 · 端口 3306 · root/your_password（本地配置）</span>
+    </div>
+  </div>
+  <div class="note">横切关注点：CharacterEncodingFilter（UTF-8，/*）· LoginFilter（登录校验，放行 /user/login、/user/register）· AdminFilter（管理员校验 /admin/*）· Session 30 分钟。</div>
+</div>
+
+<!-- ============ 2. LBS 定位链路 ============ -->
+<div class="flow-row">
+  <div class="flow-box">
+    <h3>② LBS 距离定位链路</h3>
+    <ol>
+      <li>发布页 / 列表页加载时调用 <code>navigator.geolocation.getCurrentPosition</code> 获取经纬度</li>
+      <li>经纬度（lat / lng）随发布表单或列表筛选参数提交入库</li>
+      <li>列表查询：<code>PostDao.findPage</code> 拼接 Haversine（ACOS 形式）公式</li>
+      <li>按 <code>distance</code> 升序排序，无坐标帖子排最后</li>
+      <li>结果格式化显示为 <code>1.2 km</code> / <code>850 m</code></li>
+    </ol>
+    <div class="note">后端公式：<code>6371 × ACOS(COS(RADIANS(?) ) × COS(RADIANS(lat)) × COS(RADIANS(lng − ?)) + SIN(RADIANS(?)) × SIN(RADIANS(lat)))</code>，单位 km。</div>
+  </div>
+  <div class="flow-box">
+    <h3>③ 图片本地存储链路</h3>
+    <ol>
+      <li>发布 / 改资料表单使用 <code>multipart/form-data</code> 上传</li>
+      <li><code>UploadUtil.saveImage</code> 生成 UUID 文件名，保存到 <code>D:/lostfound_upload</code>（自动建目录）</li>
+      <li>数据库仅存虚拟路径 <code>/pic/uuid.jpg</code></li>
+      <li><code>PicServlet</code> 按文件名回读本地文件，输出图片流</li>
+      <li>删除帖子 / 换头像时 <code>UploadUtil.deleteImage</code> 清理文件</li>
+    </ol>
+    <div class="note">图片本地文件夹存储，不使用云存储；上限 3 图 / 帖，单图 ≤ 10MB（前端自动压缩大图）。</div>
+  </div>
+  <div class="flow-box">
+    <h3>④ 帖子状态机</h3>
+    <div style="font-size:12.5px;line-height:2;">
+      <span class="badge b-gray">0 待审核</span> ──管理员通过──▶ <span class="badge b-blue">1 待认领</span>
+      <br>　　└─驳回─▶ <span class="badge b-amber">4 审核不通过</span>
+      <br><span class="badge b-blue">1 待认领</span> ──发布人确认归还──▶ <span class="badge b-green">2 已归还</span>
+      <br>　　└─删除（用户/管理员）─▶ <span class="badge b-red">3 已删除</span>
+    </div>
+    <div class="note">信息大厅默认只展示 <code>1 待认领</code>；已归还 / 已删除 / 驳回不进入大厅。</div>
+  </div>
+</div>
+
+<!-- ============ 3. 认领流程 ============ -->
+<div class="layer">
+  <div class="layer-title">⑤ 认领申请全流程（申请人 → 发布人 → 归还确认）</div>
+  <svg viewBox="0 0 900 210" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei,sans-serif" font-size="12.5">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#1f6feb"/>
+      </marker>
+    </defs>
+    <rect x="30" y="30" width="180" height="52" rx="8" fill="#eaf2ff" stroke="#b9d0f5"/>
+    <text x="120" y="52" text-anchor="middle" font-weight="bold" fill="#0b4fa3">申请人（test）</text>
+    <text x="120" y="70" text-anchor="middle" fill="#555">浏览帖子 → 提交认领申请</text>
+    <line x1="210" y1="56" x2="255" y2="56" stroke="#1f6feb" stroke-width="1.6" marker-end="url(#arr)"/>
+    <rect x="260" y="30" width="200" height="52" rx="8" fill="#fff" stroke="#c9d4e0"/>
+    <text x="360" y="52" text-anchor="middle" font-weight="bold" fill="#222">ClaimServlet.apply</text>
+    <text x="360" y="70" text-anchor="middle" fill="#666">t_claim 插入（status=0）+ 消息通知发布人</text>
+    <line x1="460" y1="56" x2="505" y2="56" stroke="#1f6feb" stroke-width="1.6" marker-end="url(#arr)"/>
+    <rect x="510" y="30" width="190" height="52" rx="8" fill="#eef9ee" stroke="#bcdcbc"/>
+    <text x="605" y="52" text-anchor="middle" font-weight="bold" fill="#1a7f37">发布人审核（userflow1）</text>
+    <text x="605" y="70" text-anchor="middle" fill="#555">ClaimServlet.audit（多表事务）</text>
+    <line x1="700" y1="56" x2="745" y2="56" stroke="#1f6feb" stroke-width="1.6" marker-end="url(#arr)"/>
+    <rect x="750" y="30" width="130" height="52" rx="8" fill="#fbeef0" stroke="#e2b6bc"/>
+    <text x="815" y="52" text-anchor="middle" font-weight="bold" fill="#b42318">确认归还</text>
+    <text x="815" y="70" text-anchor="middle" fill="#555">t_post.status=2</text>
+
+    <rect x="260" y="120" width="620" height="66" rx="8" fill="#f8fafc" stroke="#c9d4e0"/>
+    <text x="570" y="140" text-anchor="middle" font-weight="bold" fill="#222">事务：claim.audit(pass=1)</text>
+    <text x="330" y="160" fill="#555">① t_claim.status 0→1（已通过）　② t_post.status 1→2（已归还）</text>
+    <text x="330" y="176" fill="#555">③ 插入消息：发布人→申请人“认领申请已通过”</text>
+    <line x1="700" y1="82" x2="700" y2="120" stroke="#1f6feb" stroke-width="1.6" marker-end="url(#arr)"/>
+  </svg>
+</div>
+
+<!-- ============ 4. 功能清单 ============ -->
+<div class="layer">
+  <div class="layer-title">⑥ 功能清单（用户端 / 管理端）</div>
+  <table>
+    <tr><th style="width:110px;">模块</th><th>功能点</th></tr>
+    <tr><td>账号</td><td>注册、登录、修改昵称/头像、修改密码（MD5 存储）、禁用账号不可登录</td></tr>
+    <tr><td>发布</td><td>寻物/招领类型、7 大分类、文字描述、≤3 图上传、Geolocation 经纬度或手动地点、匿名发布、联系方式</td></tr>
+    <tr><td>列表</td><td>按距离就近 / 最新 / 最早排序、关键词搜索、类型筛选、分类筛选、分页</td></tr>
+    <tr><td>详情</td><td>图片轮播、留言、收藏/取消收藏、提交认领申请、我的认领申请记录</td></tr>
+    <tr><td>个人中心</td><td>我的发布、我的收藏、我的留言三页签 + 资料编辑 + 修改密码</td></tr>
+    <tr><td>消息</td><td>审核结果、认领申请、认领结果三类通知；进入消息页自动全部已读</td></tr>
+    <tr><td>管理端</td><td>数据统计（总发布/待审核/成功归还/注册用户/分类分布）、帖子审核/驳回/删除、用户禁用/启用、分类增删改（有帖不可删）、公告增删改</td></tr>
+  </table>
+  <div class="note">默认账号：管理员 <code>admin / admin123</code>；普通用户 <code>test / 123456</code>（密码均为 MD5 存储）。</div>
+</div>
+
+<!-- ============ 5. 目录结构 ============ -->
+<div class="layer">
+  <div class="layer-title">⑦ 项目目录结构（项目根目录）</div>
+  <table>
+    <tr><th>路径</th><th>说明</th></tr>
+    <tr><td><code>sql/lostfound.sql</code></td><td>建库建表 + 初始数据（含外键检查保护，可重复导入）</td></tr>
+    <tr><td><code>pom.xml</code></td><td>Maven WAR 工程（javax.servlet 4.0.1 / jstl 1.2 / mysql-connector-java 8.0.33），编译 1.8</td></tr>
+    <tr><td><code>src/main/resources/db.properties</code></td><td>数据库连接 + 上传目录配置（账号密码与上传目录按本机修改）</td></tr>
+    <tr><td><code>src/main/java/com/lostfound/</code></td><td>entity 8 · dao 8 · filter 3 · servlet 6+admin 5 · util 4（共 34 个 Java 文件）</td></tr>
+    <tr><td><code>src/main/webapp/</code></td><td>前台 9 个 JSP + common + admin 5 个 JSP + static（Bootstrap 本地化）</td></tr>
+    <tr><td><code>README.md</code></td><td>部署说明：环境准备 → 导入 SQL → IDEA 导入 → Tomcat 配置 → 运行 → 常见问题</td></tr>
+  </table>
+</div>
+
+</body>
+</html>
